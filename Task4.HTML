@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>To‑Do Web App — Tasks & Lists</title>
+  <style>
+    :root{--bg:#f3f4f6;--card:#ffffff;--muted:#6b7280;--accent:#6366f1;--ok:#10b981;--danger:#ef4444}
+    *{box-sizing:border-box}
+    body{font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:var(--bg); margin:0; padding:28px; display:flex; justify-content:center}
+    .wrap{width:100%;max-width:980px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{margin:0;font-size:20px}
+    .toolbar{display:flex;gap:8px;align-items:center}
+    .card{background:var(--card);border-radius:12px;padding:14px;border:1px solid rgba(15,23,42,0.05);box-shadow:0 6px 18px rgba(2,6,23,0.04)}
+
+    .layout{display:grid;grid-template-columns:260px 1fr;gap:16px}
+    .lists{padding:10px}
+    .lists h3{margin:0 0 8px 0;font-size:14px}
+    .list-item{display:flex;align-items:center;justify-content:space-between;padding:8px;border-radius:8px;cursor:pointer}
+    .list-item.active{background:linear-gradient(90deg,rgba(99,102,241,0.12),rgba(34,211,238,0.06));border:1px solid rgba(99,102,241,0.12)}
+    .list-item .name{font-weight:600}
+    .new-list{display:flex;gap:8px;margin-top:8px}
+    input[type=text], input[type=datetime-local], select{padding:10px;border-radius:8px;border:1px solid #e6e9ee;font-size:14px}
+    button{padding:9px 12px;border-radius:8px;border:none;background:var(--accent);color:white;cursor:pointer;font-weight:600}
+    button.ghost{background:transparent;color:var(--muted);border:1px solid rgba(15,23,42,0.05)}
+    .search{margin:12px 0}
+
+    /* Tasks column */
+    .tasks-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+    .task-inputs{display:flex;gap:8px;margin-bottom:12px}
+    .task-list{display:flex;flex-direction:column;gap:10px}
+
+    .task{display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px;border:1px solid rgba(15,23,42,0.04);background:linear-gradient(180deg,#fff,#fbfdff)}
+    .task .left{display:flex;gap:12px;align-items:center;flex:1}
+    .task .text{font-weight:600}
+    .task .meta{font-size:12px;color:var(--muted)}
+    .task.completed .text{text-decoration:line-through;color:var(--muted);font-weight:600}
+    .task .actions{display:flex;gap:6px}
+    .small{font-size:12px;padding:6px 8px}
+
+    .badge{padding:6px 8px;border-radius:999px;background:rgba(15,23,42,0.04);font-size:12px}
+    .empty{padding:24px;border-radius:8px;text-align:center;color:var(--muted)}
+
+    @media(max-width:780px){.layout{grid-template-columns:1fr;}.lists{order:2}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>To‑Do Web App — Tasks & Lists</h1>
+        <div style="color:var(--muted);font-size:13px">Add tasks, set due date/time, edit, mark complete. Saved in your browser.</div>
+      </div>
+      <div class="toolbar">
+        <div class="badge" id="counts">0 tasks</div>
+        <button id="exportBtn" class="ghost">Export JSON</button>
+        <button id="importBtn" class="ghost">Import JSON</button>
+        <input type="file" id="importFile" style="display:none" accept="application/json">
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="card lists">
+        <h3>Your Lists</h3>
+        <div id="listsContainer"></div>
+        <div class="new-list">
+          <input type="text" id="newListName" placeholder="New list name">
+          <button id="addListBtn">Add</button>
+        </div>
+      </aside>
+
+      <main class="card">
+        <div class="tasks-head">
+          <div style="display:flex;gap:10px;align-items:center">
+            <select id="listSelect" style="display:none"></select>
+            <div class="badge" id="listTitle">No list selected</div>
+            <div style="color:var(--muted);font-size:13px" id="listInfo">—</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="search" class="search" placeholder="Search tasks...">
+            <button id="clearCompleted" class="small ghost">Clear Completed</button>
+            <button id="deleteList" class="small ghost">Delete List</button>
+          </div>
+        </div>
+
+        <form id="taskForm" class="task-inputs" onsubmit="return false">
+          <input type="text" id="taskText" placeholder="Add task title..." style="flex:1">
+          <input type="datetime-local" id="taskDue">
+          <button id="addTaskBtn">Add Task</button>
+        </form>
+
+        <div id="taskList" class="task-list"></div>
+        <div id="emptyState" class="empty">Select a list to start adding tasks — or create one.</div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // ======= Data & persistence ========
+    const STORAGE_KEY = 'todo_webapp_v1';
+    let data = { lists: [] };
+    let activeListId = null;
+
+    // ======= Helpers ========
+    function uid(prefix='id') { return prefix + '_' + Math.random().toString(36).slice(2,9); }
+    function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); render(); }
+    function load(){ const raw = localStorage.getItem(STORAGE_KEY); if(raw){ try{data = JSON.parse(raw);}catch(e){console.error('corrupt storage'); data={lists:[]}} } }
+
+    // ======= Render Lists ========
+    const listsContainer = document.getElementById('listsContainer');
+    const listTitle = document.getElementById('listTitle');
+    const listInfo = document.getElementById('listInfo');
+    const counts = document.getElementById('counts');
+
+    function renderLists(){
+      listsContainer.innerHTML = '';
+      data.lists.forEach(list =>{
+        const el = document.createElement('div');
+        el.className = 'list-item' + (list.id===activeListId? ' active':'');
+        el.onclick = ()=>{ activeListId=list.id; render(); };
+
+        const left = document.createElement('div');
+        left.style.display='flex'; left.style.gap='8px'; left.style.alignItems='center';
+        const name = document.createElement('div'); name.className='name'; name.textContent=list.name;
+        const info = document.createElement('div'); info.style.fontSize='12px'; info.style.color='var(--muted)';
+        const total = list.tasks.length; const done = list.tasks.filter(t=>t.completed).length;
+        info.textContent = `${done}/${total}`;
+        left.appendChild(name); left.appendChild(info);
+
+        const right = document.createElement('div');
+        const editBtn = document.createElement('button'); editBtn.className='small ghost'; editBtn.textContent='Edit';
+        editBtn.onclick = (ev)=>{ ev.stopPropagation(); const newName = prompt('Rename list', list.name); if(newName && newName.trim()){ list.name=newName.trim(); save(); } };
+        const delBtn = document.createElement('button'); delBtn.className='small ghost'; delBtn.textContent='Del';
+        delBtn.onclick = (ev)=>{ ev.stopPropagation(); if(confirm('Delete this list and all tasks?')){ data.lists = data.lists.filter(l=>l.id!==list.id); if(activeListId===list.id) activeListId=null; save(); } };
+        right.appendChild(editBtn); right.appendChild(delBtn);
+
+        el.appendChild(left); el.appendChild(right);
+        listsContainer.appendChild(el);
+      });
+
+      // simple counts
+      const totalTasks = data.lists.reduce((s,l)=>s+l.tasks.length,0);
+      counts.textContent = `${totalTasks} tasks`;
+    }
+
+    // ======= Render Tasks ========
+    const taskListEl = document.getElementById('taskList');
+    const emptyState = document.getElementById('emptyState');
+
+    function renderTasks(){
+      taskListEl.innerHTML='';
+      if(!activeListId){ emptyState.style.display='block'; listTitle.textContent='No list selected'; listInfo.textContent='—'; return; }
+      emptyState.style.display='none';
+      const list = data.lists.find(l=>l.id===activeListId);
+      listTitle.textContent = list.name;
+      const upcoming = list.tasks.filter(t=>!t.completed && t.due).length;
+      listInfo.textContent = `${list.tasks.length} tasks • ${upcoming} upcoming`;
+
+      const search = document.getElementById('search').value.trim().toLowerCase();
+      const tasks = list.tasks.filter(t=> t.title.toLowerCase().includes(search) || (t.note||'').toLowerCase().includes(search));
+
+      if(tasks.length===0){ taskListEl.innerHTML='<div class="empty">No tasks in this list.</div>'; return; }
+
+      tasks.forEach(task=>{
+        const el = document.createElement('div'); el.className='task'+(task.completed?' completed':'');
+        const left = document.createElement('div'); left.className='left';
+        const cb = document.createElement('input'); cb.type='checkbox'; cb.checked = task.completed;
+        cb.onchange = ()=>{ task.completed = cb.checked; save(); };
+        const txt = document.createElement('div'); txt.className='text'; txt.textContent = task.title;
+        const meta = document.createElement('div'); meta.className='meta';
+        meta.textContent = task.due ? ('Due: '+ new Date(task.due).toLocaleString()) : '';
+        left.appendChild(cb); left.appendChild(txt);
+        left.appendChild(meta);
+
+        const actions = document.createElement('div'); actions.className='actions';
+        const edit = document.createElement('button'); edit.className='small'; edit.textContent='Edit';
+        edit.onclick = ()=>{ const newTitle = prompt('Edit task title', task.title); if(newTitle!=null){ task.title=newTitle.trim(); save(); } };
+        const due = document.createElement('button'); due.className='small'; due.textContent='Set Due';
+        due.onclick = ()=>{ const val = prompt('Enter due date/time as YYYY-MM-DDTHH:MM (leave blank to clear)', task.due ? task.due.slice(0,16) : ''); if(val!=null){ task.due = val.trim()? val.trim()+':00' : null; save(); } };
+        const del = document.createElement('button'); del.className='small'; del.textContent='Del';
+        del.onclick = ()=>{ if(confirm('Delete task?')){ list.tasks = list.tasks.filter(t=>t.id!==task.id); save(); } };
+        actions.appendChild(edit); actions.appendChild(due); actions.appendChild(del);
+
+        el.appendChild(left); el.appendChild(actions);
+        taskListEl.appendChild(el);
+      });
+    }
+
+    // ======= Actions ========
+    document.getElementById('addListBtn').onclick = ()=>{
+      const name = document.getElementById('newListName').value.trim();
+      if(!name) return alert('Enter list name');
+      const l = { id: uid('list'), name, tasks: [] };
+      data.lists.push(l); document.getElementById('newListName').value=''; activeListId = l.id; save();
+    };
+
+    document.getElementById('addTaskBtn').onclick = ()=>{
+      if(!activeListId) return alert('Select or create a list first');
+      const title = document.getElementById('taskText').value.trim(); if(!title) return;
+      const due = document.getElementById('taskDue').value || null;
+      const list = data.lists.find(l=>l.id===activeListId);
+      list.tasks.unshift({ id: uid('t'), title, note: '', due: due? due : null, completed:false, createdAt: new Date().toISOString() });
+      document.getElementById('taskText').value=''; document.getElementById('taskDue').value=''; save();
+    };
+
+    document.getElementById('search').oninput = ()=> renderTasks();
+    document.getElementById('clearCompleted').onclick = ()=>{
+      if(!activeListId) return; const list=data.lists.find(l=>l.id===activeListId); list.tasks = list.tasks.filter(t=>!t.completed); save();
+    };
+
+    document.getElementById('deleteList').onclick = ()=>{
+      if(!activeListId) return; if(confirm('Delete selected list?')){ data.lists = data.lists.filter(l=>l.id!==activeListId); activeListId = data.lists.length? data.lists[0].id : null; save(); }
+    };
+
+    // Export / Import
+    document.getElementById('exportBtn').onclick = ()=>{
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'todo-data.json'; a.click(); URL.revokeObjectURL(a.href);
+    };
+
+    const importFile = document.getElementById('importFile');
+    document.getElementById('importBtn').onclick = ()=> importFile.click();
+    importFile.onchange = (e)=>{
+      const f = e.target.files[0]; if(!f) return;
+      const reader = new FileReader(); reader.onload = ()=>{ try{ const obj = JSON.parse(reader.result); if(obj.lists) { data = obj; activeListId = data.lists.length? data.lists[0].id : null; save(); alert('Imported'); } else alert('Invalid file'); }catch(err){ alert('Failed to import'); }}; reader.readAsText(f);
+    };
+
+    // ======= Init & render loop ========
+    function render(){ renderLists(); renderTasks(); }
+    load(); if(!data.lists.length){ // seed example
+      const inbox = { id: uid('list'), name: 'Inbox', tasks: [ {id: uid('t'), title:'Welcome! Add your first task', note:'', due:null, completed:false, createdAt:new Date().toISOString()} ] };
+      data.lists.push(inbox); activeListId = inbox.id; save();
+    } else if(!activeListId){ activeListId = data.lists[0].id; }
+    render();
+
+    // keyboard shortcuts
+    document.addEventListener('keydown', (e)=>{ if(e.key==='n' && e.ctrlKey){ document.getElementById('taskText').focus(); e.preventDefault(); } });
+  </script>
+</body>
+</html>
